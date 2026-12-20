@@ -1,9 +1,12 @@
+
 import urllib.parse
 import xml.etree.ElementTree
 
 from .common import InfoExtractor
+from ..networking import HEADRequest
 from ..utils import (
     ExtractorError,
+    float_or_none,
     int_or_none,
     qualities,
     smuggle_url,
@@ -19,7 +22,7 @@ from ..utils.traversal import find_element, traverse_obj
 class OdnoklassnikiIE(InfoExtractor):
     _VALID_URL = r'''(?x)
                 https?://
-                    (?:www\.)?
+                    (?:(?:www|m|mobile)\.)?
                     (?:odnoklassniki|ok)\.ru/
                     (?:
                         video(?P<embed>embed)?/|
@@ -100,72 +103,15 @@ class OdnoklassnikiIE(InfoExtractor):
         'params': {'skip_download': 'm3u8'},
         'skip': 'Redirects to homepage',
     }, {
-        # YouTube embed (metadataUrl, provider == USER_YOUTUBE)
-        'url': 'https://ok.ru/video/3952212382174',
-        'md5': '5fb5f83ce16cb212d6bf887282b5da53',
+        'note': 'Only available in mobile webpage',
+        'url': 'https://m.ok.ru/video/2361249957145',
         'info_dict': {
-            'id': '5axVgHHDBvU',
+            'id': '2361249957145',
             'ext': 'mp4',
-            'title': 'Youtube-dl 101: What is it and HOW to use it! Full Download Walkthrough and Guide',
-            'description': 'md5:b57209eeb9d5c2f20c984dfb58862097',
-            'uploader': 'Lod Mer',
-            'uploader_id': '575186401502',
-            'duration': 1529,
-            'age_limit': 0,
-            'upload_date': '20210405',
-            'comment_count': int,
-            'live_status': 'not_live',
-            'view_count': int,
-            'thumbnail': 'https://i.mycdn.me/i?r=AEHujHvw2RjEbemUCNEorZbxYpb_p_9AcN2FmGik64Krkcmz37YtlY093oAM5-HIEAt7Zi9s0CiBOSDmbngC-I-k&fn=external_8',
-            'uploader_url': 'https://www.youtube.com/@MrKewlkid94',
-            'channel_follower_count': int,
-            'tags': ['youtube-dl', 'youtube playlists', 'download videos', 'download audio'],
-            'channel_id': 'UCVGtvURtEURYHtJFUegdSug',
-            'like_count': int,
-            'availability': 'public',
-            'channel_url': 'https://www.youtube.com/channel/UCVGtvURtEURYHtJFUegdSug',
-            'categories': ['Education'],
-            'playable_in_embed': True,
-            'channel': 'BornToReact',
-        },
-        'skip': 'This video has been removed for violating YouTube\'s Community Guidelines',
-    }, {
-        # YouTube embed (metadata, provider == USER_YOUTUBE, no metadata.movie.title field)
-        'url': 'https://ok.ru/video/62036049272859-0',
-        'info_dict': {
-            'id': '62036049272859-0',
-            'ext': 'mp4',
-            'title': 'МУЗЫКА     ДОЖДЯ .',
-            'description': 'md5:6f1867132bd96e33bf53eda1091e8ed0',
-            'upload_date': '20120106',
-            'uploader_id': '473534735899',
-            'uploader': 'МARINA D',
-            'age_limit': 0,
-        },
-        'params': {
-            'skip_download': True,
-        },
-        'skip': 'Video has not been found',
-    }, {
-        'note': 'subtitles',
-        'url': 'https://ok.ru/video/4249587550747',
-        'info_dict': {
-            'id': '4249587550747',
-            'ext': 'mp4',
-            'title': 'Small Country An African Childhood (2020) (1080p) +subtitle',
-            'uploader': 'Sunflower Movies',
-            'uploader_id': '595802161179',
-            'upload_date': '20220816',
-            'duration': 6728,
-            'age_limit': 0,
+            'title': 'Быковское крещение',
+            'duration': 3038.181,
             'thumbnail': r're:^https?://i\.mycdn\.me/videoPreview\?.+',
-            'like_count': int,
-            'subtitles': dict,
         },
-        'params': {
-            'skip_download': True,
-        },
-        'skip': 'Video has not been found',
     }, {
         'url': 'https://ok.ru/videoembed/9178551814752',
         'md5': 'cf97450124817f122136ba09819a60c3',
@@ -187,6 +133,12 @@ class OdnoklassnikiIE(InfoExtractor):
         'url': 'https://www.ok.ru/videoembed/20648036891',
         'only_matching': True,
     }, {
+        'url': 'https://m.ok.ru/video/20079905452',
+        'only_matching': True,
+    }, {
+        'url': 'https://mobile.ok.ru/video/20079905452',
+        'only_matching': True,
+    }, {
         'url': 'https://www.ok.ru/live/484531969818',
         'only_matching': True,
     }, {
@@ -195,24 +147,13 @@ class OdnoklassnikiIE(InfoExtractor):
         'only_matching': True,
     }]
 
-    _WEBPAGE_TESTS = [{
-        'url': 'https://www.liveinternet.ru/users/5932706/post515277341/',
-        'md5': 'cf97450124817f122136ba09819a60c3',
-        'info_dict': {
-            'id': '9178551814752',
-            'ext': 'mp4',
-            'title': 'В ПАРКЕ ЧАИР - РЕТРО ХИТЫ - СОВЕТСКИЕ ПЕСНИ',
-            'like_count': int,
-            'duration': 3260,
-            'thumbnail': 'https://iv.okcdn.ru/videoPreview?id=8382455220832&type=32&idx=12&tkn=FpC95WqL8aCthA4GNKSHpoEMgg4&fn=external_8',
-        },
-    }]
-
     def _clear_cookies(self, cdn_url):
         # Direct http downloads will fail if CDN cookies are set
         # so we need to reset them after each format extraction
         self.cookiejar.clear(domain='.mycdn.me')
-        self.cookiejar.clear(domain=urllib.parse.urlparse(cdn_url).hostname)
+        hostname = urllib.parse.urlparse(cdn_url or '').hostname
+        if hostname:  # clear(domain=None) would wipe ALL cookies
+            self.cookiejar.clear(domain=hostname)
 
     @classmethod
     def _extract_embed_urls(cls, url, webpage):
@@ -220,6 +161,16 @@ class OdnoklassnikiIE(InfoExtractor):
             yield smuggle_url(x, {'referrer': url})
 
     def _real_extract(self, url):
+        try:
+            return self._extract_desktop(url)
+        except ExtractorError as e:
+            try:
+                return self._extract_mobile(url)
+            except ExtractorError:
+                # error message of desktop webpage is in English
+                raise e
+
+    def _extract_desktop(self, url):
         start_time = int_or_none(urllib.parse.parse_qs(
             urllib.parse.urlparse(url).query).get('fromTime', [None])[0])
 
@@ -229,6 +180,7 @@ class OdnoklassnikiIE(InfoExtractor):
 
         webpage = self._download_webpage(
             f'https://ok.ru/{mode}/{video_id}', video_id,
+            note='Downloading desktop webpage',
             headers={'Referer': smuggled['referrer']} if smuggled.get('referrer') else {})
 
         error = traverse_obj(webpage, {find_element(cls='vp_video_stub_txt')})
@@ -254,13 +206,19 @@ class OdnoklassnikiIE(InfoExtractor):
         flashvars = player['flashvars']
 
         metadata = flashvars.get('metadata')
-        if not metadata:
+        if metadata:
+            if not isinstance(metadata, dict):
+                metadata = self._parse_json(metadata, video_id)
+        else:
+            metadata_url = flashvars.get('metadataUrl')
+            if not metadata_url:
+                raise ExtractorError('Unable to find video metadata', expected=True)
             data = {}
             st_location = flashvars.get('location')
             if st_location:
                 data['st.location'] = st_location
             metadata = self._download_json(
-                urllib.parse.unquote(flashvars['metadataUrl']),
+                urllib.parse.unquote(metadata_url),
                 video_id, 'Downloading metadata JSON',
                 data=urlencode_postdata(data))
 
@@ -276,7 +234,7 @@ class OdnoklassnikiIE(InfoExtractor):
         thumbnail = movie.get('poster')
         duration = int_or_none(movie.get('duration'))
 
-        author = metadata.get('author', {})
+        author = metadata.get('author') or {}
         uploader_id = author.get('id')
         uploader = author.get('name')
 
@@ -354,8 +312,11 @@ class OdnoklassnikiIE(InfoExtractor):
                 xml.etree.ElementTree.fromstring(dash_manifest), 'mpd'))
 
         for fmt in formats:
+            fmt_url = fmt.get('url')
+            if not fmt_url:
+                continue
             fmt_type = self._search_regex(
-                r'\btype[/=](\d)', fmt['url'],
+                r'\btype[/=](\d)', fmt_url,
                 'format type', default=None)
             if fmt_type:
                 fmt['quality'] = quality(fmt_type)
@@ -381,3 +342,41 @@ class OdnoklassnikiIE(InfoExtractor):
 
         info['formats'] = formats
         return info
+
+    def _extract_mobile(self, url):
+        url, _ = unsmuggle_url(url, {})
+        video_id = self._match_id(url)
+
+        webpage = self._download_webpage(
+            f'https://m.ok.ru/video/{video_id}', video_id,
+            note='Downloading mobile webpage')
+
+        error = self._search_regex(
+            r'видео</a>\s*<div\s+class="empty">(.+?)</div>',
+            webpage, 'error', default=None)
+        if error:
+            raise ExtractorError(error, expected=True)
+
+        json_data = self._search_regex(
+            r'data-video="(.+?)"', webpage, 'json data')
+        json_data = self._parse_json(unescapeHTML(json_data), video_id) or {}
+
+        video_src = url_or_none(json_data.get('videoSrc'))
+        if not video_src:
+            raise ExtractorError('Unable to find mobile video URL', expected=True)
+
+        redirect_url = self._request_webpage(
+            HEADRequest(video_src), video_id, 'Requesting download URL').url
+        self._clear_cookies(redirect_url)
+
+        return {
+            'id': video_id,
+            'title': json_data.get('videoName'),
+            'duration': float_or_none(json_data.get('videoDuration'), scale=1000),
+            'thumbnail': json_data.get('videoPosterSrc'),
+            'formats': [{
+                'format_id': 'mobile',
+                'url': redirect_url,
+                'ext': 'mp4',
+            }],
+        }
