@@ -120,12 +120,12 @@ class VKIE(VKBaseIE):
                     https?://
                         (?:
                             (?:
-                                (?:(?:m|new|vksport)\.)?vk(?:(?:video)?\.ru|\.com)/video_|
+                                (?:(?:www|m|new|vksport)\.)?vk(?:(?:video)?\.ru|\.com)/video_|
                                 (?:www\.)?daxab\.com/
                             )
                             ext\.php\?(?P<embed_query>.*?\boid=(?P<oid>-?\d+).*?\bid=(?P<id>\d+).*)|
                             (?:
-                                (?:(?:m|new|vksport)\.)?vk(?:(?:video)?\.ru|\.com)/(?:.+?\?.*?z=)?(?:video|clip)|
+                                (?:(?:www|m|new|vksport)\.)?vk(?:(?:video)?\.ru|\.com)/(?:.+?\?.*?z=)?(?:video|clip|live)|
                                 (?:www\.)?daxab\.com/embed/
                             )
                             (?P<videoid>-?\d+_\d+)(?:.*\blist=(?P<list_id>([\da-f]+)|(ln-[\da-zA-Z]+)))?
@@ -387,6 +387,26 @@ class VKIE(VKBaseIE):
             'url': 'https://vksport.vkvideo.ru/video-124096712_456240773',
             'only_matching': True,
         },
+        {
+            'url': 'https://vkvideo.ru/live-30315369_456244956',
+            'only_matching': True,
+        },
+        {
+            'url': 'https://vk.com/live-30315369_456244956',
+            'only_matching': True,
+        },
+        {
+            'url': 'https://www.vkvideo.ru/video-230675793_456239100',
+            'only_matching': True,
+        },
+        {
+            'url': 'https://m.vkvideo.ru/video-230675793_456239100',
+            'only_matching': True,
+        },
+        {
+            'url': 'https://vkvideo.ru/video_ext.php?oid=-230675793&id=456239100&hash=0123456789abcdef',
+            'only_matching': True,
+        },
     ]
 
     def _real_extract(self, url):
@@ -506,11 +526,14 @@ class VKIE(VKBaseIE):
                     opts_url = 'https:' + opts_url
                 return self.url_result(opts_url)
 
-        data = player['params'][0]
+        data = traverse_obj(player, ('params', 0, {dict}))
+        if not data:
+            raise ExtractorError('Unable to extract player data', expected=True)
 
         # 2 = live
         # 3 = post live (finished live)
         is_live = data.get('live') == 2
+        live_status = 'was_live' if data.get('live') == 3 else None
 
         timestamp = unified_timestamp(self._html_search_regex(
             r'class=["\']mv_info_date[^>]+>([^<]+)(?:<|from)', info_page,
@@ -555,10 +578,14 @@ class VKIE(VKBaseIE):
                     'ext': 'flv',
                 })
 
-        for sub in data.get('subs') or {}:
-            subtitles.setdefault(sub.get('lang', 'en'), []).append({
-                'ext': sub.get('title', '.srt').split('.')[-1],
-                'url': url_or_none(sub.get('url')),
+        for sub in traverse_obj(data, ('subs', lambda _, v: isinstance(v, dict))):
+            sub_url = url_or_none(sub.get('url'))
+            if not sub_url:
+                continue
+            sub_title = sub.get('title') or ''
+            subtitles.setdefault(sub.get('lang') or 'en', []).append({
+                'ext': sub_title.rpartition('.')[2] if '.' in sub_title else 'srt',
+                'url': sub_url,
             })
 
         return {
@@ -587,6 +614,7 @@ class VKIE(VKBaseIE):
             'timestamp': timestamp,
             'view_count': view_count,
             'is_live': is_live,
+            'live_status': live_status,
             '_format_sort_fields': ('res', 'source'),
         }
 
@@ -594,7 +622,7 @@ class VKIE(VKBaseIE):
 class VKUserVideosIE(VKBaseIE):
     IE_NAME = 'vk:uservideos'
     IE_DESC = "VK - User's Videos"
-    _BASE_URL_RE = r'https?://(?:(?:m|new)\.)?vk(?:video\.ru|\.com/video)'
+    _BASE_URL_RE = r'https?://(?:(?:www|m|new)\.)?vk(?:video\.ru|(?:\.com|\.ru)/video)'
     _VALID_URL = [
         rf'{_BASE_URL_RE}/playlist/(?P<id>-?\d+_-?\d+)',
         rf'{_BASE_URL_RE}/(?P<id>@[^/?#]+)(?:/all)?/?(?!\?.*\bz=video)(?:[?#]|$)',
@@ -683,7 +711,7 @@ class VKUserVideosIE(VKBaseIE):
 
 class VKWallPostIE(VKBaseIE):
     IE_NAME = 'vk:wallpost'
-    _VALID_URL = r'https?://(?:(?:(?:(?:m|new)\.)?vk\.com/(?:[^?]+\?.*\bw=)?wall(?P<id>-?\d+_\d+)))'
+    _VALID_URL = r'https?://(?:(?:www|m|new)\.)?vk\.(?:com|ru)/(?:[^?]+\?.*\bw=)?wall(?P<id>-?\d+_\d+)'
     _TESTS = [{
         # public page URL, audio playlist
         'url': 'https://vk.com/bs.official?w=wall-23538238_35',
@@ -734,6 +762,9 @@ class VKWallPostIE(VKBaseIE):
     }, {
         # mobile wall page URL
         'url': 'https://m.vk.com/wall-23538238_35',
+        'only_matching': True,
+    }, {
+        'url': 'https://vk.ru/wall-23538238_35',
         'only_matching': True,
     }]
     _BASE64_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN0PQRSTUVWXYZO123456789+/='
@@ -815,7 +846,7 @@ class VKWallPostIE(VKBaseIE):
 
 
 class VKPlayBaseIE(InfoExtractor):
-    _BASE_URL_RE = r'https?://(?:vkplay\.live|live\.vk(?:play|video)\.ru)/'
+    _BASE_URL_RE = r'https?://(?:(?:www\.)?vkplay\.live|live\.vk(?:play|video)\.ru)/'
     _RESOLUTIONS = {
         'tiny': '256x144',
         'lowest': '426x240',
